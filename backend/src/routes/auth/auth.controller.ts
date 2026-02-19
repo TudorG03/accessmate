@@ -11,6 +11,8 @@ import {
   generateAccessToken,
   generateRefreshToken,
 } from "../../middleware/auth.middleware.ts";
+import * as bcrypt from "bcrypt";
+import { handleError } from "../../middleware/error.middleware.ts";
 
 // Password validation regex
 // At least 8 characters long, at least one uppercase letter, one lowercase letter, and one number
@@ -19,8 +21,8 @@ const PASSWORD_REGEX = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d).{8,}$/;
 // Email validation regex
 const EMAIL_REGEX = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
 
-// Web Crypto API-based password hashing for Deno Deploy compatibility
-async function hashPassword(password: string): Promise<string> {
+// Web Crypto API-based password hashing for Deno Deploy compatibility (Legacy Support)
+async function legacyHashPassword(password: string): Promise<string> {
   const encoder = new TextEncoder();
   const data = encoder.encode(password);
   const hashBuffer = await crypto.subtle.digest("SHA-256", data);
@@ -28,16 +30,35 @@ async function hashPassword(password: string): Promise<string> {
   return hashArray.map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
+// New Bcrypt implementation
+async function hashPassword(password: string): Promise<string> {
+  // Use cost factor of 12 for better security vs performance balance
+  return await bcrypt.hash(password, 12);
+}
+
+// Dual-verify strategy: Check bcrypt first, then fallback to SHA-256 and rehash if needed
 async function comparePassword(
   password: string,
-  hashedPassword: string,
-): Promise<boolean> {
-  const hashedInput = await hashPassword(password);
-  return hashedInput === hashedPassword;
+  storedHash: string,
+): Promise<{ isMatch: boolean; needsRehash?: boolean }> {
+  // 1. Try bcrypt compare (bcrypt hashes start with $2a$, $2b$, or $2y$)
+  if (storedHash.startsWith("$2")) {
+    const isMatch = await bcrypt.compare(password, storedHash);
+    return { isMatch };
+  }
+
+  // 2. Fallback to legacy SHA-256
+  // Legacy hashes are 64 hex characters (SHA-256 output)
+  if (storedHash.length === 64) {
+    const legacyMatch = (await legacyHashPassword(password)) === storedHash;
+    return { isMatch: legacyMatch, needsRehash: legacyMatch };
+  }
+
+  return { isMatch: false };
 }
 
 // Function to validate password
-function validatePassword(
+export function validatePassword(
   password: string,
 ): { isValid: boolean; message?: string } {
   if (!password) {
@@ -56,7 +77,7 @@ function validatePassword(
 }
 
 // Function to validate email
-function validateEmail(email: string): { isValid: boolean; message?: string } {
+export function validateEmail(email: string): { isValid: boolean; message?: string } {
   if (!email) {
     return { isValid: false, message: "Email is required" };
   }
@@ -128,27 +149,11 @@ const refreshTokenExpiryTime: number = parseInt(
   Deno.env.get("JWT_REFRESH_EXPIRES_IN") || "7",
 );
 
-const handleError = (ctx: Context, error: unknown, message: string) => {
-  console.error(message, error);
-  ctx.response.status = 500;
-  ctx.response.body = {
-    message: "Server error",
-    error: error instanceof Error ? error.message : String(error),
-  };
-};
 
 export const refreshToken = async (ctx: Context) => {
   try {
-    console.log("Refresh token attempt received:", ctx.request.url.href);
-    console.log("Refresh request headers:", ctx.request.headers);
-    console.log(
-      "Cookies received:",
-      await ctx.cookies.get("refreshToken") || "None",
-    );
-
     const refreshToken = await ctx.cookies.get("refreshToken");
     if (!refreshToken) {
-      console.log("Refresh token not found in cookies");
       ctx.response.status = 401;
       ctx.response.body = { message: "Refresh token not found" };
       return;
@@ -160,16 +165,11 @@ export const refreshToken = async (ctx: Context) => {
     });
 
     if (!user) {
-      console.log(
-        "Invalid or expired refresh token:",
-        refreshToken.substring(0, 10) + "...",
-      );
       ctx.response.status = 401;
       ctx.response.body = { message: "Invalid or expired refresh token" };
       return;
     }
 
-    console.log(`Refresh token valid for user: ${user.email}`);
     const accessToken = await generateAccessToken(user);
     const newRefreshToken = await generateRefreshToken();
     const refreshTokenExpiry = new Date();
@@ -181,19 +181,15 @@ export const refreshToken = async (ctx: Context) => {
     user.refreshTokenExpiry = refreshTokenExpiry;
     await user.save();
 
+    const isProduction = Deno.env.get("DENO_ENV") === "production";
+
     // Updated cookie settings with sameSite and additional options
     await ctx.cookies.set("refreshToken", newRefreshToken, {
       httpOnly: true,
       path: "/",
       maxAge: refreshTokenExpiryTime * 24 * 60 * 60 * 1000,
-      sameSite: "lax",
-      secure: false, // Set to false for development, true for production
-    });
-
-    console.log("New refresh token cookie set:", {
-      expires: refreshTokenExpiry,
-      path: "/",
-      sameSite: "lax",
+      sameSite: isProduction ? "strict" : "lax",
+      secure: isProduction,
     });
 
     ctx.response.status = 200;
@@ -202,8 +198,7 @@ export const refreshToken = async (ctx: Context) => {
       accessToken,
     };
   } catch (error) {
-    console.error("Refresh token error details:", error);
-    handleError(ctx, error, "Refresh token error:");
+    handleError(ctx, error);
   }
 };
 
@@ -228,7 +223,7 @@ export const getAllUsers = async (ctx: Context) => {
       })),
     };
   } catch (error) {
-    handleError(ctx, error, "Get all users error:");
+    handleError(ctx, error);
   }
 };
 
@@ -269,6 +264,7 @@ export const register = async (ctx: Context) => {
 
     const user = new User({
       email: body.email,
+      // Use bcrypt for new user passwords
       password: await hashPassword(body.password),
       displayName: body.displayName,
       preferences: {
@@ -310,11 +306,15 @@ export const register = async (ctx: Context) => {
     user.refreshTokenExpiry = refreshTokenExpiry;
     await user.save();
 
+    const isProduction = Deno.env.get("DENO_ENV") === "production";
+
     // Set refresh token cookie
     await ctx.cookies.set("refreshToken", refreshToken, {
       httpOnly: true,
       path: "/",
       maxAge: refreshTokenExpiryTime * 24 * 60 * 60 * 1000,
+      sameSite: isProduction ? "strict" : "lax",
+      secure: isProduction,
     });
 
     ctx.response.status = 201;
@@ -331,7 +331,7 @@ export const register = async (ctx: Context) => {
       },
     };
   } catch (error) {
-    handleError(ctx, error, "Registration error:");
+    handleError(ctx, error);
   }
 };
 
@@ -343,32 +343,36 @@ export const login = async (ctx: Context) => {
     const body = await ctx.request.body.json() as LoginRequest;
 
     if (!body.email || !body.password) {
-      console.log("Login failed: Missing email or password");
       ctx.response.status = 400;
       ctx.response.body = { message: "Email and password are required" };
       return;
     }
 
-    console.log(`Attempting login for email: ${body.email}`);
     const user = await User.findOne({ email: body.email }).select("+password");
     if (!user) {
-      console.log(`Login failed: User not found for email: ${body.email}`);
       ctx.response.status = 401;
       ctx.response.body = { message: "Invalid credentials" };
       return;
     }
 
-    const isMatch = await comparePassword(body.password, user.password);
+    const { isMatch, needsRehash } = await comparePassword(
+      body.password,
+      user.password,
+    );
     if (!isMatch) {
-      console.log(`Login failed: Invalid password for email: ${body.email}`);
       ctx.response.status = 401;
       ctx.response.body = { message: "Invalid credentials" };
       return;
+    }
+
+    // Rehash password if needed (migration from SHA-256 to bcrypt)
+    if (needsRehash) {
+      user.password = await hashPassword(body.password);
+      // We will save this change along with the token update below
     }
 
     // Check if user account is active
     if (!user.isActive) {
-      console.log(`Login failed: Account is disabled for email: ${body.email}`);
       ctx.response.status = 401;
       ctx.response.body = {
         message: "Account is disabled. Please contact an administrator.",
@@ -376,7 +380,6 @@ export const login = async (ctx: Context) => {
       return;
     }
 
-    console.log(`Login successful for email: ${body.email}`);
     const accessToken = await generateAccessToken(user);
     const refreshToken = await generateRefreshToken();
 
@@ -390,19 +393,15 @@ export const login = async (ctx: Context) => {
     user.lastLogin = new Date();
     await user.save();
 
+    const isProduction = Deno.env.get("DENO_ENV") === "production";
+
     // Updated cookie settings with sameSite and additional options
     await ctx.cookies.set("refreshToken", refreshToken, {
       httpOnly: true,
       path: "/",
       maxAge: refreshTokenExpiryTime * 24 * 60 * 60 * 1000,
-      sameSite: "lax",
-      secure: false, // Set to false for development, true for production
-    });
-
-    console.log("Refresh token cookie set:", {
-      expires: refreshTokenExpiry,
-      path: "/",
-      sameSite: "lax",
+      sameSite: isProduction ? "strict" : "lax",
+      secure: isProduction,
     });
 
     ctx.response.status = 200;
@@ -420,8 +419,7 @@ export const login = async (ctx: Context) => {
       },
     };
   } catch (error) {
-    console.error("Login error details:", error);
-    handleError(ctx, error, "Login error:");
+    handleError(ctx, error);
   }
 };
 
@@ -447,7 +445,7 @@ export const logout = async (ctx: Context) => {
     ctx.response.status = 200;
     ctx.response.body = { message: "Logged out successfully" };
   } catch (error) {
-    handleError(ctx, error, "Logout error:");
+    handleError(ctx, error);
   }
 };
 
@@ -501,6 +499,7 @@ export const updateUser = async (ctx: RouterContext<"/update/:id">) => {
         return;
       }
 
+      // Hash using the new bcrypt implementation
       user.password = await hashPassword(body.password);
     }
 
@@ -553,7 +552,7 @@ export const updateUser = async (ctx: RouterContext<"/update/:id">) => {
       },
     };
   } catch (error) {
-    handleError(ctx, error, "Update user error:");
+    handleError(ctx, error);
   }
 };
 
@@ -580,7 +579,7 @@ export const deleteUser = async (ctx: RouterContext<"/delete/:id">) => {
     ctx.response.status = 200;
     ctx.response.body = { message: "User deleted successfully" };
   } catch (error) {
-    handleError(ctx, error, "Delete user error:");
+    handleError(ctx, error);
   }
 };
 
@@ -642,7 +641,7 @@ export const getUserById = async (ctx: RouterContext<"/user/:id">) => {
       };
     }
   } catch (error) {
-    handleError(ctx, error, "Get user by ID error:");
+    handleError(ctx, error);
   }
 };
 
@@ -727,7 +726,7 @@ export const uploadProfilePicture = async (
       },
     };
   } catch (error) {
-    handleError(ctx, error, "Upload profile picture error:");
+    handleError(ctx, error);
   }
 };
 
@@ -787,6 +786,6 @@ export const deleteProfilePicture = async (
       },
     };
   } catch (error) {
-    handleError(ctx, error, "Delete profile picture error:");
+    handleError(ctx, error);
   }
 };

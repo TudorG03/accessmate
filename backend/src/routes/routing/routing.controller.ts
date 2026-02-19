@@ -1,6 +1,7 @@
 import { Context } from "https://deno.land/x/oak@v17.1.4/mod.ts";
 import graphService from "../../services/graph.service.ts";
 import Marker from "../../models/marker/marker.mongo.ts";
+import { handleError } from "../../middleware/error.middleware.ts";
 
 /**
  * Find an accessible route between two points
@@ -94,14 +95,7 @@ export async function findAccessibleRoute(ctx: Context) {
       data: routeResult,
     };
   } catch (error: unknown) {
-    console.error("Error finding accessible route:", error);
-    ctx.response.status = 500;
-    ctx.response.body = {
-      error: error instanceof Error
-        ? error.message
-        : "Error finding accessible route",
-      success: false,
-    };
+    handleError(ctx, error);
   }
 }
 
@@ -162,12 +156,7 @@ export async function getObstaclesInBoundingBox(ctx: Context) {
       data: obstacles,
     };
   } catch (error: unknown) {
-    console.error("Error getting obstacles:", error);
-    ctx.response.status = 500;
-    ctx.response.body = {
-      error: error instanceof Error ? error.message : "Error getting obstacles",
-      success: false,
-    };
+    handleError(ctx, error);
   }
 }
 

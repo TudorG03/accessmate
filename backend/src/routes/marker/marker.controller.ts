@@ -2,6 +2,7 @@ import { Context, RouterContext } from "https://deno.land/x/oak@v17.1.4/mod.ts";
 import mongoose from "npm:mongoose@^6.7";
 import Marker, { IMarker } from "../../models/marker/marker.mongo.ts";
 import { UserRole } from "../../models/auth/auth.mongo.ts";
+import { handleError } from "../../middleware/error.middleware.ts";
 
 // Request interfaces for type safety
 interface Location {
@@ -49,12 +50,7 @@ export const getMarkers = async (ctx: Context) => {
       })),
     };
   } catch (error) {
-    console.error("Get markers error:", error);
-    ctx.response.status = 500;
-    ctx.response.body = {
-      message: "Server error",
-      error: error instanceof Error ? error.message : String(error),
-    };
+    handleError(ctx, error);
   }
 };
 
@@ -88,12 +84,7 @@ export const getMarkerById = async (ctx: RouterContext<"/:id">) => {
       },
     };
   } catch (error) {
-    console.error("Get marker by ID error:", error);
-    ctx.response.status = 500;
-    ctx.response.body = {
-      message: "Server error",
-      error: error instanceof Error ? error.message : String(error),
-    };
+    handleError(ctx, error);
   }
 };
 
@@ -303,20 +294,10 @@ export const getNearbyMarkers = async (ctx: Context) => {
         searchCenter: { latitude, longitude },
       };
     } catch (dbError) {
-      console.error("Database query error:", dbError);
-      ctx.response.status = 500;
-      ctx.response.body = {
-        message: "Database query error",
-        error: dbError instanceof Error ? dbError.message : String(dbError),
-      };
+      handleError(ctx, dbError);
     }
   } catch (error) {
-    console.error("Get nearby markers error:", error);
-    ctx.response.status = 500;
-    ctx.response.body = {
-      message: "Server error",
-      error: error instanceof Error ? error.message : String(error),
-    };
+    handleError(ctx, error);
   }
 };
 
@@ -399,12 +380,7 @@ export const createMarker = async (ctx: Context) => {
       marker: savedMarker.toObject(),
     };
   } catch (error) {
-    console.error("Create marker error:", error);
-    ctx.response.status = 500;
-    ctx.response.body = {
-      message: "Server error",
-      error: error instanceof Error ? error.message : String(error),
-    };
+    handleError(ctx, error);
   }
 };
 
@@ -496,12 +472,7 @@ export const updateMarker = async (ctx: RouterContext<"/:id">) => {
       marker: updatedMarker?.toObject(),
     };
   } catch (error) {
-    console.error("Update marker error:", error);
-    ctx.response.status = 500;
-    ctx.response.body = {
-      message: "Server error",
-      error: error instanceof Error ? error.message : String(error),
-    };
+    handleError(ctx, error);
   }
 };
 
@@ -543,11 +514,6 @@ export const deleteMarker = async (ctx: RouterContext<"/:id">) => {
     ctx.response.status = 200;
     ctx.response.body = { message: "Marker deleted successfully" };
   } catch (error) {
-    console.error("Delete marker error:", error);
-    ctx.response.status = 500;
-    ctx.response.body = {
-      message: "Server error",
-      error: error instanceof Error ? error.message : String(error),
-    };
+    handleError(ctx, error);
   }
 };

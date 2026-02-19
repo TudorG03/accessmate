@@ -8,14 +8,44 @@ import routerReview from "./routes/review/review.router.ts";
 import routerNavigationHistory from "./routes/history/navigation-history.router.ts";
 import routerType from "./routes/type/type.router.ts";
 import routerRecommendation from "./routes/recommendation/recommendation.router.ts";
+import { handleError } from "./middleware/error.middleware.ts";
+import { AppError } from "./errors/app-errors.ts";
+import { createRateLimiter } from "./middleware/rate-limiter.middleware.ts";
 
 const app = new Application();
 
+const ALLOWED_ORIGINS = Deno.env.get("ALLOWED_ORIGINS")?.split(",") || ["http://localhost:8081"];
+
+// Global Error Handler
+app.use(async (ctx, next) => {
+  try {
+    await next();
+  } catch (err) {
+    handleError(ctx, err);
+  }
+});
+
+// Per-endpoint Rate Limiter
+const rateLimiter = createRateLimiter();
+
+app.use(async (ctx, next) => {
+  const ip = ctx.request.ip;
+  const path = ctx.request.url.pathname;
+  const result = rateLimiter.check(ip, path);
+
+  ctx.response.headers.set("X-RateLimit-Remaining", String(result.remaining));
+
+  if (!result.allowed) {
+    handleError(ctx, new AppError("Too many requests, please try again later.", 429));
+    return;
+  }
+
+  await next();
+});
+
 // CORS middleware
 app.use(oakCors({
-  origin: [
-    "*",
-  ],
+  origin: ALLOWED_ORIGINS,
   credentials: true,
   allowedHeaders: ["Content-Type", "Authorization"],
   methods: ["GET", "POST", "PUT", "DELETE", "OPTIONS"],

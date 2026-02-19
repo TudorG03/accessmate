@@ -13,13 +13,7 @@ try {
 const ADMIN_USER = Deno.env.get("MONGO_ATLAS_ADMIN_USER");
 const ADMIN_PASS = Deno.env.get("MONGO_ATLAS_ADMIN_PASS");
 
-console.log("Environment check:");
-console.log("ADMIN_USER exists:", !!ADMIN_USER);
-console.log("ADMIN_PASS exists:", !!ADMIN_PASS);
-
 if (!ADMIN_USER || !ADMIN_PASS) {
-  console.error("MongoDB credentials not found in environment variables");
-  console.error("Available env vars:", Object.keys(Deno.env.toObject()));
   throw new Error("MongoDB credentials not found in environment variables");
 }
 

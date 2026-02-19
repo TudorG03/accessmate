@@ -3,6 +3,7 @@ import { verify } from "https://deno.land/x/djwt@v2.8/mod.ts";
 import * as uuid from "jsr:@std/uuid";
 import { IUser, UserRole } from "../models/auth/auth.mongo.ts";
 import { create } from "https://deno.land/x/djwt@v2.8/mod.ts";
+import { handleError } from "./error.middleware.ts";
 
 let cachedKey: CryptoKey | null = null;
 
@@ -27,9 +28,6 @@ export async function generateAccessToken(user: IUser) {
   const expiresIn = parseInt(Deno.env.get("JWT_EXPIRES_IN") || "15");
   const exp = Math.floor(Date.now() / 1000) + expiresIn * 60;
 
-  console.log(
-    `Generating token that expires in ${expiresIn} seconds (at ${exp})`,
-  );
 
   return await create(
     { alg: "HS256", typ: "JWT" },
@@ -66,14 +64,8 @@ export const authMiddleware = async (ctx: Context, next: Next) => {
       const payload = await verify(token, key);
 
       const currentTime = Math.floor(Date.now() / 1000);
-      console.log(
-        `Token exp: ${payload.exp}, Current time: ${currentTime}, Difference: ${
-          typeof payload.exp === "number" ? payload.exp - currentTime : "N/A"
-        }s`,
-      );
 
       if (typeof payload.exp === "number" && payload.exp < currentTime) {
-        console.log("Token has expired");
         ctx.response.status = 401;
         ctx.response.body = { message: "Unauthorized - Token has expired" };
         return;
@@ -81,18 +73,12 @@ export const authMiddleware = async (ctx: Context, next: Next) => {
 
       ctx.state.user = payload;
       await next();
-    } catch (error) {
-      console.error("Token verification error:", error);
+    } catch (_error) {
       ctx.response.status = 401;
       ctx.response.body = { message: "Unauthorized - Invalid token" };
     }
   } catch (error) {
-    console.error("Auth middleware error:", error);
-    ctx.response.status = 500;
-    ctx.response.body = {
-      message: "Server error",
-      error: error instanceof Error ? error.message : String(error),
-    };
+    handleError(ctx, error);
   }
 };
 
@@ -119,12 +105,7 @@ export const requireRole = (roles: UserRole[]) => {
 
       await next();
     } catch (error) {
-      console.error("Role middleware error:", error);
-      ctx.response.status = 500;
-      ctx.response.body = {
-        message: "Server error",
-        error: error instanceof Error ? error.message : String(error),
-      };
+      handleError(ctx, error);
     }
   };
 };

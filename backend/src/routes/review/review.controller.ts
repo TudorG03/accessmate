@@ -1,6 +1,7 @@
 import { Context, RouterContext } from "https://deno.land/x/oak@v17.1.4/mod.ts";
 import Review, { IReview } from "../../models/review/review.mongo.ts";
 import { UserRole } from "../../models/auth/auth.mongo.ts";
+import { handleError } from "../../middleware/error.middleware.ts";
 
 interface CreateReviewRequest {
   placeId: string; // Google Places API ID
@@ -33,15 +34,6 @@ interface UpdateReviewRequest {
   };
 }
 
-const handleError = (ctx: Context, error: unknown, message: string) => {
-  console.error(message, error);
-  ctx.response.status = 500;
-  ctx.response.body = {
-    message: "Server error",
-    error: error instanceof Error ? error.message : String(error),
-  };
-};
-
 export const getAllReviews = async (ctx: Context) => {
   try {
     const reviews = await Review.find({})
@@ -54,7 +46,7 @@ export const getAllReviews = async (ctx: Context) => {
       reviews,
     };
   } catch (error) {
-    handleError(ctx, error, "Get all reviews error:");
+    handleError(ctx, error);
   }
 };
 
@@ -84,7 +76,7 @@ export const getUserReviews = async (ctx: RouterContext<"/user/:userId">) => {
       reviews,
     };
   } catch (error) {
-    handleError(ctx, error, "Get user reviews error:");
+    handleError(ctx, error);
   }
 };
 
@@ -131,7 +123,7 @@ export const getLocationReviews = async (ctx: Context) => {
       reviews,
     };
   } catch (error) {
-    handleError(ctx, error, "Get location reviews error:");
+    handleError(ctx, error);
   }
 };
 
@@ -156,7 +148,7 @@ export const getPlaceReviews = async (ctx: RouterContext<"/place/:placeId">) => 
       reviews,
     };
   } catch (error) {
-    handleError(ctx, error, "Get place reviews error:");
+    handleError(ctx, error);
   }
 };
 
@@ -245,7 +237,7 @@ export const createReview = async (ctx: Context) => {
       review,
     };
   } catch (error) {
-    handleError(ctx, error, "Create review error:");
+    handleError(ctx, error);
   }
 };
 
@@ -341,7 +333,7 @@ export const updateReview = async (ctx: RouterContext<"/:reviewId">) => {
       review,
     };
   } catch (error) {
-    handleError(ctx, error, "Update review error:");
+    handleError(ctx, error);
   }
 };
 
@@ -373,6 +365,6 @@ export const deleteReview = async (ctx: RouterContext<"/:reviewId">) => {
     ctx.response.status = 200;
     ctx.response.body = { message: "Review deleted successfully" };
   } catch (error) {
-    handleError(ctx, error, "Delete review error:");
+    handleError(ctx, error);
   }
 };
